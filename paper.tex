@@ -1,0 +1,265 @@
+\pdfoutput=1
+\documentclass[runningheads]{llncs}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array}
+\usepackage{xcolor,microtype}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+\setlength{\emergencystretch}{2em}
+
+\newcommand{\cv}{\mathit{cv}}
+\newcommand{\rot}[2]{\mathrm{ROTR}^{#1}(#2)}
+\newcommand{\shr}[2]{(#2 \gg #1)}
+\newcommand{\sigzero}{\sigma_0}
+\newcommand{\sigone}{\sigma_1}
+\newcommand{\Sigzero}{\Sigma_0}
+\newcommand{\Sigone}{\Sigma_1}
+\newcommand{\Ch}{\mathrm{Ch}}
+\newcommand{\Maj}{\mathrm{Maj}}
+\newcommand{\GF}{\mathbb{F}_2}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\MEASURED}{{\normalfont\textsc{measured}}}
+\newcommand{\REPORTED}{{\normalfont\textsc{reported}}}
+
+\title{A Semi-Free-Start Collision for 45-Round SHA-256}
+\titlerunning{45-Round SHA-256 Semi-Free-Start Collision}
+
+\author{Jeremy Benisek (CyberAxe)\inst{1} \and Dariia Porechna\inst{2} \and Mitchell Travers\inst{2} \and\\
+Brian Carpenter\inst{2} \and Pontus Olovsson\inst{2} \and Damian Kuthoore\inst{2} \and Jordan Newman\inst{2}}
+\authorrunning{J.~Benisek et al.}
+
+\institute{Don't Panic Business Technologies, \email{jb@dontpanic.biz} \and
+HashSmash team and co-op group}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We exhibit a concrete, bit-exact semi-free-start (SFS) collision for the unmodified NIST FIPS~180-4 SHA-256 compression function reduced to its first 45 rounds: one freely chosen 256-bit chaining value $\cv$ and two distinct 512-bit message blocks $M_1 \neq M_2$ whose 45-round outputs agree including the Davies--Meyer feed-forward addition. The two blocks agree on their first six message words $W[0..5]$ ($p = 6$) and on three interior zero-difference cushions $W[11] = W[13] = W[14]$ (\emph{Pure Triple-Zero} $\mathrm{TZ}(11,13,14)$), differing on only $7/16$ input words ($W[6..10, 12, 15]$). Across all 45 expanded schedule words, 14 words are active ($W[6..10, 12, 15..21, 30]$) and 31 carry zero difference, including the single-bit $b=6$ kick triplet $(\Delta W[12], \Delta W[21], \Delta W[30]) = (+2^6, -2^6, +2^6)$ followed by 14 quiet final words $W[31..44]$. Internal states diverge after round~7, differ through round~30, and rejoin identically after round~31 through round~45, colliding for every round count $31 \le r \le 45$ and diverging at round~46 with $\Delta W[45] = \mathtt{0x800ffff8}$ (\MEASURED).
+
+Extending the independent 44-round $b=6$ differential architecture of Bybay44343 by $+1$ round, we introduce (i)~a Pure Triple-Zero $\mathrm{TZ}(11,13,14)$ schedule collapsing Stage-2 schedule-fiber cost to $32.000$~bits, and (ii)~a bit-exact $W[5] \leftrightarrow (W[21], A[21], E[21])$ gauge invariance over the 5-bit $\GF$ affine subspace $F_{21,\sigzero} \cap F_{21,\sigone}$ ($2^{27}$ per $\sigone$ quadrant; $2^{29}$ total), absorbed by equal prefix words $W[5..0]$ and $\cv$ while leaving $W[6..20]$ and $S_6..S_{21}$ invariant. Paired with a 3-operation L2-resident Stage-4 round-22/23 algebraic filter, our CUDA solver found the verified 45-round collision in $1{,}022.44\,\mathrm{s}$ ($17.0$~minutes; $4.13 \times 10^{12}$ Stage-2 trials, 124 Stage-2 hits, $4.3 \times 10^8 \approx 2^{28.67}$ Stage-4 trials) on one NVIDIA GeForce RTX~5070 (\REPORTED). Measured word-overlap checks confirm $0/8$ shared chaining-value words and $0/32$ shared message words against all seven prior 40--44-round SFS witnesses. This is a single-pair discovery time on the round-reduced compression function with a freely chosen chaining value; full 64-round SHA-256 retains a 19-round margin and is unaffected.
+\keywords{SHA-256 \and cryptographic hash functions \and semi-free-start collision \and differential cryptanalysis \and GPU search}
+\end{abstract}
+
+\section{Introduction}\label{sec:intro}
+
+A semi-free-start (SFS) collision for an $r$-round compression function $C_r$ consists of one chaining value $\cv \in (\Z/2^{32}\Z)^8$ and two distinct 512-bit message blocks $M_1 \neq M_2 \in (\Z/2^{32}\Z)^{16}$ such that $C_r(\cv, M_1) = C_r(\cv, M_2)$, using unmodified NIST FIPS~180-4 round constants $K[0..r-1]$, message expansion
+\[
+W[t] \equiv \sigone(W[t-2]) + W[t-7] + \sigzero(W[t-15]) + W[t-16] \pmod{2^{32}}, \quad 16 \le t < r,
+\]
+and final word-wise Davies--Meyer feed-forward addition $C_r(\cv, M) = \cv \boxplus S_r$~\cite{FIPS180-4}. Here $S_0 = \cv$ and $S_{t+1} = (A_t, A_{t-1}, A_{t-2}, A_{t-3}, E_t, E_{t-1}, E_{t-2}, E_{t-3})$ denotes the 8-word internal state immediately \emph{after} round~$t$ ($0 \le t < r$, i.e., after $t+1$ completed rounds). Modular differences are written $\Delta X := X^{(1)} - X^{(2)} \bmod 2^{32}$ and $\Delta\sigma_i(w, d) := \sigma_i(w) - \sigma_i(w - d) \bmod 2^{32}$.
+
+Practical SFS collisions for round-reduced SHA-256 progressed rapidly from 38 steps by Mendel, Nad, and Schl\"affer~\cite{MNS13} and 39 steps by Li, Liu, and Wang~\cite{LLW24} to 40 rounds (AIMind~\cite{AIMind26}, 16 December 2026), 41 and 42 rounds in our prior shifted single-kick releases~\cite{Ben26a,Ben26b} (19--20 December 2026), 43 rounds by Zhao et~al.~\cite{Zhao26} (OpenCryptology~2026/3415), and 44 rounds by Bybay44343~\cite{Bybay26} (24 December 2026, using a single-bit $b=6$ schedule with double interior zero $\mathrm{DZ}(12,13)$ and $p=5$). Concurrent standard-IV reduced-round collision advances address the stronger fixed-IV setting and are distinct from SFS.
+
+\paragraph{Contributions.}
+We exhibit and triple-verify a concrete SFS collision for unmodified \textbf{45-round SHA-256}, advancing the practical SFS frontier by $+1$ round beyond~\cite{Bybay26}, $+2$ rounds beyond~\cite{Zhao26}, $+3$ rounds beyond~\cite{Ben26a}, and $+6$ rounds beyond~\cite{LLW24}. Specifically:
+\begin{enumerate}
+  \item \emph{A bit-exact 45-round SHA-256 SFS collision (\cref{sec:witness}).} Our triple $(\cv, M_1, M_2)$ agrees on $W[0..5]$ and $W[11] = W[13] = W[14]$, diverges after round~7, rejoins identically after round~31, collides for every round count $31 \le r \le 45$ ($14$ quiet final schedule words $W[31..44]$), and diverges at round~46. It shares $0/8$ chaining-value words and $0/32$ message words with all seven prior 40--44-round SFS witnesses (\MEASURED).
+  \item \emph{Pure Triple-Zero $\mathrm{TZ}(11,13,14)$ collapse and $W[5]$ gauge-shift supercharging (\cref{sec:method}).} Extending the independent 44-round $b=6$ architecture of~\cite{Bybay26} by $+1$ round, eliminating $\Delta W[11]$ via the carry-free $W[12]$ quadrant collapses Stage-2 schedule-fiber cost to $32.000$~bits ($F_{12} = 3.000$~bits, $F_{11} = 0.000$~bits, $F_{10} = 29.000$~bits), while an exact 5-bit $\GF$ gauge invariance on $W[5] \leftrightarrow (W[21], A[21], E[21])$ overcomes the zero-slack Stage-4 wall at $(R=45, p=6)$ with $\sim 1.2\times 10^5$--$3.7\times 10^5$ independent Stage-4 trials per Stage-2 hit.
+  \item \emph{Self-contained verification (\cref{sec:verify} and \cref{app:verif}).} We separate directly recomputed (\MEASURED) facts from discovery-run telemetry (\REPORTED) and bundle standalone prime-derived Python~3 and zero-dependency C99 verifiers as arXiv ancillary files.
+\end{enumerate}
+
+\section{The 45-Round SFS Witness and Differential Trail}\label{sec:witness}
+
+All words below are 32-bit big-endian hexadecimal integers (64~bytes per message block; 32~bytes per chaining value and 45-round digest).
+\begin{scriptsize}
+\begin{verbatim}
+rounds  45
+CV      de0a45f6 5175fc1e 07346bdd bb28b0cd e8fa90cd acd555f1 90148c48 faf0b8f5
+M1      75fefee1 1dae56a0 57c77c8f 23c5c92d b32c10eb 87e1f04f 81a2b482 47da730e
+        7f229611 7266b3fd f580c425 cf3a6a92 b1c0c5c0 c1e1eb5c 71c58b84 1939c467
+M2      75fefee1 1dae56a0 57c77c8f 23c5c92d b32c10eb 87e1f04f 888a45e7 ab14d958
+        fed7ea29 e0f568b5 155f8370 cf3a6a92 b1c0c580 c1e1eb5c 71c58b84 08c25c15
+H45     e4a4bf11 06eb45ce f0f9c520 e928b179 f6f5238b 8ac2a584 16eca24d d10ab549
+\end{verbatim}
+\end{scriptsize}
+
+\Cref{tab:trail} lists every active round of the witness ($r = 6..30$) together with the quiet boundaries and the round-45 divergence step (46th round). Only $7/16$ input message words differ ($W[6..10, 12, 15]$), and $14/45$ expanded schedule words carry nonzero difference ($W[6..10, 12, 15..21, 30]$).
+
+\begin{table}[htbp]
+\centering
+\caption{Bit-exact modular ($\Delta X = X_1 - X_2 \bmod 2^{32}$) and XOR ($\oplus$) differences of the 45-round witness (\MEASURED). Rounds $0..5$, $24..25$, $27..29$, and $31..44$ have $\Delta W_r = \Delta A_r = \Delta E_r = 0$.}
+\label{tab:trail}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{@{}rccccccc@{}}
+\toprule
+$r$ & $\Delta W_r$ & $\Delta A_r$ & $\Delta E_r$ & $W_1[r]\!\oplus\! W_2[r]$ & $A_1[r]\!\oplus\! A_2[r]$ & $E_1[r]\!\oplus\! E_2[r]$ & Role \\
+\midrule
+0--5 & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & Prefix ($p=6$) \\
+6  & \texttt{f9186e9b} & \texttt{f9186e9b} & \texttt{f9186e9b} & \texttt{0928f165} & \texttt{06f9f2af} & \texttt{0b38aee5} & Entry \\
+7  & \texttt{9cc599b6} & \texttt{b4ebe1c7} & \texttt{48a766fd} & \texttt{ecceaa56} & \texttt{b77c2ec7} & \texttt{fff9990f} & Front \\
+8  & \texttt{804aabe8} & \texttt{ef2f3f15} & \texttt{ea27073b} & \texttt{81f57c38} & \texttt{71f34f15} & \texttt{16290945} & Front \\
+9  & \texttt{91714b48} & \texttt{f7cd8d83} & \texttt{b083f4ce} & \texttt{9293db48} & \texttt{08369283} & \texttt{d18474d2} & Front \\
+10 & \texttt{e02140b5} & \texttt{16bfe1f3} & \texttt{ed5a99eb} & \texttt{e0df4755} & \texttt{e9c0220d} & \texttt{1366e66b} & $F_{10}$ ($|F_{10}|=8$) \\
+11 & \texttt{00000000} & \texttt{c87e82c8} & \texttt{5ffcdea9} & \texttt{00000000} & \texttt{4881bec8} & \texttt{a007e177} & \textbf{TZ \#1} \\
+12 & \texttt{00000040} & \texttt{da826863} & \texttt{351936c3} & \texttt{00000040} & \texttt{2a82a8e3} & \texttt{fb194ac3} & $+2^6$ ($|F_{12}|=2^{29}$) \\
+13 & \texttt{00000000} & \texttt{397c17ba} & \texttt{93cfba14} & \texttt{00000000} & \texttt{c99fefc6} & \texttt{9c3045fc} & \textbf{TZ \#2} \\
+14 & \texttt{00000000} & \texttt{6f81c863} & \texttt{19f428a6} & \texttt{00000000} & \texttt{908659a3} & \texttt{6ff4f9aa} & \textbf{TZ \#3} \\
+15 & \texttt{10776852} & \texttt{71fee0d5} & \texttt{ef325636} & \texttt{11fb9872} & \texttt{72011f35} & \texttt{17cfea4a} & Middle \\
+16 & \texttt{91714b48} & \texttt{c387f41c} & \texttt{846f259b} & \texttt{92f2cbc8} & \texttt{c5880c2c} & \texttt{87b126e7} & Middle \\
+17 & \texttt{55504c91} & \texttt{08002040} & \texttt{f0902262} & \texttt{dd5055bf} & \texttt{180020c0} & \texttt{11907fae} & Middle \\
+18 & \texttt{0c999a8b} & \texttt{00000040} & \texttt{0000ffc0} & \texttt{13aeaa8b} & \texttt{00000040} & \texttt{00010040} & Soliton entry \\
+19 & \texttt{1fdebf4b} & \texttt{0a011fef} & \texttt{fdff0010} & \texttt{e0dec1cf} & \texttt{0a012011} & \texttt{02010010} & Base core \\
+20 & \texttt{80100008} & \texttt{00000000} & \texttt{fc0f0000} & \texttt{8ff00018} & \texttt{00000000} & \texttt{04110000} & $\sigzero(2^6)$ wrap \\
+21 & \texttt{ffffffc0} & \texttt{00000000} & \texttt{00000000} & \texttt{00000040} & \texttt{00000000} & \texttt{00000000} & $-2^6$; $W[5]$ pivot \\
+22 & \texttt{00000000} & \texttt{ffffffc0} & \texttt{00000000} & \texttt{00000000} & \texttt{00000040} & \texttt{00000000} & $\Delta A_{22}=-2^6$ \\
+23 & \texttt{00000000} & \texttt{00000000} & \texttt{08001fff} & \texttt{00000000} & \texttt{00000000} & \texttt{08002001} & $\Delta E_{23}$ \\
+24--25 & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & Soliton glide \\
+26 & \texttt{00000000} & \texttt{00000000} & \texttt{ffffffc0} & \texttt{00000000} & \texttt{00000000} & \texttt{00000040} & $\Delta E_{26}=-2^6$ \\
+27--29 & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & Slide to $h$ \\
+30 & \texttt{00000040} & \texttt{00000000} & \texttt{00000000} & \texttt{00000040} & \texttt{00000000} & \texttt{00000000} & \textbf{Rejoin ($S_{31}$)} \\
+31--44 & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & \texttt{00000000} & \textbf{14 quiet rounds} \\
+\midrule
+45 & \texttt{800ffff8} & \texttt{800ffff8} & \texttt{800ffff8} & \texttt{803000f8} & \texttt{80100018} & \texttt{80700008} & 46th diverges \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Constructive Architecture and Discovery Method}\label{sec:method}
+
+Our 45-round construction shifts the independent 44-round $b=6$, $p=5$, $\mathrm{DZ}(12,13)$ differential of Bybay44343~\cite{Bybay26} by $+1$ round along the SHA-256 staircase ($R=45, p=6, K=30, Q=14$) and introduces two algebraic reductions that collapse both the Stage-2 schedule filter and the Stage-4 rear-soliton closure.
+
+\subsection{Bit-6 Double Canyon and Pure Triple-Zero \texorpdfstring{$\mathrm{TZ}(11,13,14)$}{TZ(11,13,14)} Collapse}
+
+Bit $b = 6$ ($\Delta = \pm 2^6 = \pm\mathtt{0x40}$) sits simultaneously in two low-branching canyons of the SHA-256 message schedule:
+\begin{enumerate}
+  \item \emph{$\sigone$ drop-valley:} Under $\sigone(x) = \rot{17}{x} \oplus \rot{19}{x} \oplus \shr{10}{x}$, bit~$6$ falls off the right shift ($6 < 10$), leaving only two taps $\{21, 19\}$. On the carry-free half-space $x[6] = 0$, $\Delta\sigone(x, +2^6)$ takes only four values $\{\pm 2^{21} \pm 2^{19}\}$ (\texttt{0x00280000}, \texttt{0x00180000}, \texttt{0xffd80000}, \texttt{0xffe80000}), each with fiber size $2^{30}$ ($2.00$~bits).
+  \item \emph{$\sigzero$ MSB-wrap canyon:} Under $\sigzero(x) = \rot{7}{x} \oplus \rot{18}{x} \oplus \shr{3}{x}$, $\rot{7}{2^6} = 2^{31}$ hits the sign-wrap bit where $+2^{31} \equiv -2^{31} \pmod{2^{32}}$. Consequently, on the carry-free half-space, $\Delta\sigzero(x, \pm 2^6)$ collapses from eight images to four images $\{2^{31} \pm 2^{20} \pm 2^3\}$, each with exact fiber size $2^{29}$ ($3.00$~bits).
+\end{enumerate}
+In~\cite{Bybay26}, a carry spillover on $W[11]$ left $\Delta W[10] = 2^{21}-1 \neq 0$, paying three active middle fibers. Shifting $+1$ round to $R=45$ ($p=6, K=30, \mathrm{DZ}(13,14)$) with $\Delta W[20] = \mathtt{0x80100008} = 2^{31} + 2^{20} + 2^3$ and selecting the carry-free quadrant $\Delta\sigzero(W[12], +2^6) = -\Delta W[20]$ sets
+\[
+\Delta W[11] \equiv -\Delta W[20] - \Delta\sigzero(W[12], +2^6) \equiv 0 \pmod{2^{32}},
+\]
+forming a \textbf{Pure Triple-Zero interior cushion} $\mathrm{TZ}(11,13,14)$ ($\Delta W[11] = \Delta W[13] = \Delta W[14] = 0$). This deletes $F_{14}$, $F_{13}$, and $F_{11}$ simultaneously ($0.000$~bits each), reducing the Stage-2 schedule-fiber filter across $W[14..10]$ to just $F_{12} = 3.000$~bits ($|F_{12}| = 2^{29}$) and $F_{10} = 29.000$~bits ($|F_{10}| = 8$, exact $2^{32}$ count), for a total Stage-2 filter of \textbf{$32.000$~bits}.
+
+\subsection{Breaking the \texorpdfstring{$p=6$}{p=6} Zero-Slack Wall via \texorpdfstring{$W[5]$}{W[5]} Gauge Invariance}
+
+On the shifted single-kick ladder~\cite{Ben26a}, the prefix-word conservation law $n_{\mathrm{free,S4}} = p - (R - 39)$ drops to $0$ at $(R=45, p=6)$: once $(W[6..20], S_6..S_{21})$ are fixed by Stages 1--3, naive rear closure over rounds $22..30$ faces a $\sim 33.51$-bit probabilistic wall ($65.5$~bits naive combined cost). We break this wall using an exact gauge symmetry at round~21:
+
+\begin{proposition}[{$W[5] \leftrightarrow (W[21], A[21], E[21])$ Gauge Invariance}]\label{prop:w5gauge}
+Let $\Delta W[21] = -2^6$. On the carry-free half-space $w[6] = 0$, the joint fiber $F_{21,\sigzero} \cap F_{21,\sigone}$ is an exact 27-dimensional $\GF$ affine subspace ($2^{27}$ words per $\sigone$ quadrant; $2^{29}$ across all four quadrants), specified by $w[6]=0$ together with the four linear parities $w[27]\oplus w[23]$, $w[10]\oplus w[21]$, $w[8]\oplus w[31]$, and $w[4]\oplus w[29]$. For any shift $\delta \in \Z/2^{32}\Z$ keeping $W_1[21] + \delta \in F_{21,\sigzero} \cap F_{21,\sigone}$ and keeping $(A_{21}+\delta, E_{21}+\delta)$ inside the round-22 condition masks, shifting
+\[\begin{aligned}
+(W_1[21],\, W_2[21]) &\mapsto (W_1[21]+\delta,\; W_2[21]+\delta),\\
+(A_1[21],\, A_2[21]) &\mapsto (A_1[21]+\delta,\; A_2[21]+\delta),\\
+(E_1[21],\, E_2[21]) &\mapsto (E_1[21]+\delta,\; E_2[21]+\delta)
+\end{aligned}\]
+is absorbed identically by setting $W[5] \leftarrow W[5] + \delta$, back-solving the equal prefix words $W[4..0]$ via $t = 20..16$, and inverting rounds $5 \to 0$ to yield a fresh chaining value $\cv'$. Every active word $W[6..20]$ and every internal state pair $(S_6,\dots,S_{21})$ remains bit-identical, while $W[23] = \sigone(W[21]+\delta) + \mathrm{const}$ and $W[28] = W[21]+\delta + \mathrm{const}$ randomize rounds $22..30$.
+\end{proposition}
+
+Because $F_{21,\sigzero} \cap F_{21,\sigone}$ has a 5-bit closed-form $\GF$ parameterization, all $\sim 1.2\times 10^5$--$3.7\times 10^5$ valid shifts $\delta$ per Stage-2 hit are enumerated in $\approx 2\,\mathrm{ms}$ on GPU without scanning $2^{32}$. In our winning 45-round witness, $W_1[21]$ shifted from the base schedule crystal value $\mathtt{0x000020a0}$ to $\mathtt{0x5efc56a0}$ via the nonzero shift $\delta = \mathtt{0x5efc3600}$, preserving $W_1[15..20]$, $\Delta W[10..44]$, $\Delta\sigzero(W_1[21], -2^6) = \mathtt{0x7feffff8}$, and $\Delta\sigone(W_1[21], -2^6) = \mathtt{0xffd80000}$ bit-for-bit (\MEASURED).
+
+\subsection{GPU Search Engine and Discovery Run (\REPORTED)}
+
+Our staged CUDA solver pairs a 5-kernel LSB-to-MSB 64-state $\Maj+\Ch$ dynamic-programming cascade ($K_2 \to K_3 \to K_{4a} \to K_{4b} \to K_{4c}$, embedding the exact $|F_{10}| = 8$ table in constant memory inside $K_{4c}$) with an L2-resident Structure-of-Arrays Stage-4 kernel over $(w_7, w_6, \delta)$. Inside Stage~4, an exact round-22/23 algebraic filter enforces $\Delta E_{23} = \mathtt{0x08001fff} \iff (E_1[22] \mathbin{\&} \mathtt{0x04110000}) = \mathtt{0x04110000}$ (rejecting $87.5\%$ in three ALU ops) and $\Delta A_{23} = 0 \iff \Delta T_{2,23} = \mathtt{0x0200fff0}$ (rejecting $99.24\%$ before evaluating rounds $23..30$).
+
+On a single NVIDIA GeForce RTX~5070 (25 December 2026, 08:05:48Z--08:22:56Z), the solver evaluated $4.12746\times 10^{12}$ raw $K_2$ trials at $4.037\text{ B/s}$, $14.452\times 10^9$ $W[11]$ evaluations at $14.14\text{ M/s}$, and 124 Stage-2 hits, finding and verifying the 45-round collision after $4.3\times 10^8 \approx 2^{28.67}$ Stage-4 trials in \textbf{$1{,}022.44\,\mathrm{s}$} GPU time ($1{,}026\,\mathrm{s}$ wall clock, zero buffer overflows). This is the discovery runtime for this specific witness, not an asymptotic attack complexity bound.
+
+\section{Verification, Independence, and Prior Work}\label{sec:verify}
+
+The witness passes three independent implementations: (a)~the prime-derived Python~3 standard-library verifier \texttt{verify\_sfs.py} (deriving $\mathrm{IV}$ and $K[0..63]$ from integer square and cube roots of the first 64 primes and self-testing 64-round SHA-256 against \texttt{hashlib.sha256} on \texttt{"abc"} and \texttt{""}; exact transcript in \cref{app:verif}; \MEASURED); (b)~the zero-dependency C99 verifier \texttt{verify\_45r\_sfs.c}, compiled with \texttt{gcc -O3 -std=c99 -Wall -Wextra} (\MEASURED); and (c)~the on-device CUDA FIPS~180-4 verifier inside the discovery run (\REPORTED). Both standalone verifiers and \texttt{witness\_45r.json} are provided as arXiv ancillary files; the CUDA search engine source and raw logs are archived separately.
+
+\Cref{tab:prior} summarizes the progression of practical SHA-256 SFS collisions. Direct word-level comparison (\MEASURED) confirms $0/8$ shared chaining-value words and $0/32$ shared message words against AIMind's 40-round pair~\cite{AIMind26}, our earlier 40-round validation pair, Zhao et~al.'s 40-round and 43-round pairs~\cite{Zhao26}, our 41-round and 42-round pairs~\cite{Ben26a,Ben26b}, and Bybay44343's 44-round pair~\cite{Bybay26}. All external works in \cref{tab:prior} are independent and unaffiliated with the authors.
+
+\begin{table}[htbp]
+\centering
+\caption{Progression of practical SHA-256 semi-free-start (SFS) collisions and measured word overlap against our 45-round witness.}
+\label{tab:prior}
+\scriptsize
+\renewcommand{\arraystretch}{0.92}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}c p{4.3cm} p{4.8cm} cc@{}}
+\toprule
+$r$ & Work & Architecture / Notes & CV & $M_1,M_2$ \\
+\midrule
+38 & Mendel, Nad, Schl\"affer~\cite{MNS13} & Local collision, 38 steps (EUROCRYPT 2013) & --- & --- \\
+39 & Li, Liu, Wang~\cite{LLW24} & Automated search, 39 steps (EUROCRYPT 2024) & --- & --- \\
+40 & AIMind~\cite{AIMind26} (16 Dec 2026) & FUSE-27, 4$\times$ L20, 444~s & $0/8$ & $0/32$ \\
+40 & Zhao et~al.~\cite{Zhao26} (Table~2) & Dense front, $p=4$ (OpenCryptology 2026/3415) & $0/8$ & $0/32$ \\
+41 & Jeremy Benisek (CyberAxe)~\cite{Ben26b} (19 Dec 2026) & FUSE-28, $p=4$, 1$\times$ RTX 5070, 62.4~s & $0/8$ & $0/32$ \\
+42 & Jeremy Benisek (CyberAxe)~\cite{Ben26a} (20 Dec 2026) & FUSE-29, $p=5$, 1$\times$ RTX 3070, 335.8~s & $0/8$ & $0/32$ \\
+43 & Zhao et~al.~\cite{Zhao26} (Table~3) & Shandong Univ., $p=4$, 43 rounds & $0/8$ & $0/32$ \\
+44 & Bybay44343~\cite{Bybay26} (24 Dec 2026) & $b=6$, $p=5$, $\mathrm{DZ}(12,13)$, 44 rounds & $0/8$ & $0/32$ \\
+\textbf{45} & \textbf{Jeremy Benisek (CyberAxe) (This work, 25 Dec 2026)} & \textbf{$b=6$, $p=6$, $\mathrm{TZ}(11,13,14)$ + $W[5]$ gauge, 1$\times$ RTX 5070, 1,022.4~s} & \textbf{---} & \textbf{---} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Scope and Conclusion}\label{sec:conclusion}
+
+We exhibited and independently verified a concrete semi-free-start collision for unmodified 45-round SHA-256, extending the practical SFS frontier to 45 of 64 rounds in 17.0~minutes on a single consumer GPU via Pure Triple-Zero $\mathrm{TZ}(11,13,14)$ scheduling and bit-exact $W[5]$ gauge invariance. This result applies strictly to the round-reduced compression function with a freely chosen chaining value $\cv$: it is not a collision from the fixed FIPS~180-4 standard initial value $\mathrm{IV}$, and full 64-round SHA-256 (which retains a 19-round margin beyond 45 rounds) is unaffected.
+
+\begin{credits}
+\subsubsection{\ackname}
+We thank Zooko Wilcox-O'Hearn (zooko), the HashSmash co-op group (including \texttt{lamb356}), and the \$CyberAxe community for discussions, verification, and compute support, and acknowledge the Yukon platform (Eigen Labs) and Shielded Labs for hosting HashSmash.
+
+\subsubsection*{Prior-Art Attribution}
+We explicitly credit the independent public 44-round $b=6$, $p=5$, $\mathrm{DZ}(12,13)$ SFS collision witness of Bybay44343~\cite{Bybay26} as the differential baseline extended in \cref{sec:method}, and cite prior independent SFS milestones~\cite{MNS13,LLW24,AIMind26,Zhao26}. None of those independent external researchers are authors of or affiliated with this paper.
+
+\subsubsection*{AI-Use Disclosure}
+AI research assistants (including Kestrel / Neon R40 for CUDA engine design, $\GF$ subspace derivation, search orchestration, and verification packaging) were used to assist with code generation, verification tooling, and manuscript preparation. All mathematical statements, witness replays, and claims in this manuscript were verified and are the sole responsibility of the human authors.
+\end{credits}
+
+\begin{thebibliography}{9}
+\bibitem{FIPS180-4}
+National Institute of Standards and Technology: Secure Hash Standard ({SHS}). Federal Information Processing Standards Publication 180-4 (2015). \url{https://doi.org/10.6028/NIST.FIPS.180-4}
+
+\bibitem{MNS13}
+Mendel, F., Nad, T., Schl\"affer, M.: Improving local collisions: New attacks on reduced {SHA-256}. In: Johansson, T., Nguyen, P.Q. (eds.) EUROCRYPT 2013. LNCS, vol.~7881, pp.~262--278. Springer (2013). \url{https://doi.org/10.1007/978-3-642-38348-9_16}
+
+\bibitem{LLW24}
+Li, Z., Liu, Y., Wang, W.: New records in collision attacks on {SHA-2}. In: Joye, M., Leander, G. (eds.) EUROCRYPT 2024. LNCS, vol.~14651, pp.~397--426. Springer (2024). Cryptology {ePrint} Archive, Paper 2024/349. \url{https://eprint.iacr.org/2024/349}
+
+\bibitem{AIMind26}
+AIMind: A semi-free-start collision for 40-round {SHA-256}. Release dated 16 December 2026; verification report at \url{https://ciphermind.design/reports/sha256-40r-sfs/aimind_40r_sha256_sfs.pdf}
+
+\bibitem{Por26}
+Porechna, D., Benisek, J., Travers, M., Carpenter, B., Olovsson, P., Kuthoore, D., Newman, J.: Free state words, claws and lists: a collision attack on 39-step {SHA-256} in one {MiB}. arXiv:2611.38903 (2026)
+
+\bibitem{Ben26b}
+Benisek, J.: A semi-free-start collision for 41-round {SHA-256}. arXiv preprint (December 2026)
+
+\bibitem{Ben26a}
+Benisek, J.: A semi-free-start collision for 42-round {SHA-256}. arXiv preprint (December 2026)
+
+\bibitem{Zhao26}
+Zhao et~al.\ (Shandong University): Practical semi-free-start collisions for reduced {SHA-256} up to 43 rounds. OpenCryptology 2026/3415 (December 2026). \url{https://opencryptology.org/2026/3415/}
+
+\bibitem{Bybay26}
+Bybay44343: 44-round {SHA-256} semi-free-start collision witness. Public post on X (24 December 2026). \url{https://x.com/bybay44343/status/2136243458381946969}
+\end{thebibliography}
+
+\appendix
+\renewcommand{\theHsection}{appendix.\Alph{section}}
+\vspace{-4pt}
+\section{Verifier Transcripts}\label[appendix]{app:verif}
+
+Below are the exact \MEASURED{} transcripts from the ancillary verifiers (\texttt{verify\_sfs.py} and \texttt{verify\_45r\_sfs.c}).
+
+\begin{tiny}
+\begin{verbatim}
+selftest PASS: 64-round code equals hashlib.sha256 on 'abc' and on the empty message;
+               K[0]=428a2f98 K[63]=c67178f2 IV[0]=6a09e667
+witness_45r.json: 45 rounds
+  cv      de0a45f65175fc1e07346bddbb28b0cde8fa90cdacd555f190148c48faf0b8f5
+  output1 e4a4bf1106eb45cef0f9c520e928b179f6f5238b8ac2a58416eca24dd10ab549
+  output2 e4a4bf1106eb45cef0f9c520e928b179f6f5238b8ac2a58416eca24dd10ab549
+  blocks differ: True (message words [6, 7, 8, 9, 10, 12, 15])
+  schedule words W[i] that differ: [6, 7, 8, 9, 10, 12, 15, 16, 17, 18, 19, 20, 21, 30]
+  states differ after rounds 7 .. 30, equal after round 31 through 45
+  claimed digest matches: True
+  PASS
+
+C99 INDEPENDENT FIPS-180-4 45-ROUND SFS CHECK: PASS
+  diff_input_words=7/16 | TZ(11,13,14)=1 | Q14_quiet=1 | state_diff_rounds=7..30
+  dW[30]=+00000040 dW[45]=800ffff8
+  H45(CV,M1) == H45(CV,M2) == e4a4bf11 06eb45ce f0f9c520 e928b179 f6f5238b 8ac2a584 16eca24d d10ab549
+\end{verbatim}
+\end{tiny}
+
+\end{document}

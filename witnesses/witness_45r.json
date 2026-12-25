@@ -1,0 +1,8 @@
+{
+  "rounds": 45,
+  "cv": "de0a45f65175fc1e07346bddbb28b0cde8fa90cdacd555f190148c48faf0b8f5",
+  "m1": "75fefee11dae56a057c77c8f23c5c92db32c10eb87e1f04f81a2b48247da730e7f2296117266b3fdf580c425cf3a6a92b1c0c5c0c1e1eb5c71c58b841939c467",
+  "m2": "75fefee11dae56a057c77c8f23c5c92db32c10eb87e1f04f888a45e7ab14d958fed7ea29e0f568b5155f8370cf3a6a92b1c0c580c1e1eb5c71c58b8408c25c15",
+  "digest": "e4a4bf1106eb45cef0f9c520e928b179f6f5238b8ac2a58416eca24dd10ab549",
+  "note": "45-round SHA-256 semi-free-start (SFS) collision, HashSmash team, 2026-12-25T08:22:56Z (CRAM R-af3c649e, J-368c414e; Pure TZ(11,13,14) + W[5] gauge-shift supercharger on b=6 architecture crediting Bybay44343)."
+}
