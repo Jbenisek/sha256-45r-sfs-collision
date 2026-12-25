@@ -2,7 +2,7 @@
 
 Jeremy Benisek (CyberAxe), Dariia Porechna, Mitchell Travers, Brian Carpenter, Pontus Olovsson, Damian Kuthoore, Jordan Newman.
 Don't Panic Business Technologies / HashSmash team and co-op group. 25 December 2026.
-Paper: `paper.pdf` (LaTeX source `paper.tex`, LNCS class in `source/`). Contact: jb@dontpanic.biz, @cyberaxe on X.
+Paper: `A_Semi-Free-Start_Collision_for_45-Round_SHA-256_Benisek_Porechna_Travers_Carpenter_Olovsson_Kuthoore_Newman_v1.0_2026-12-25.pdf` (LaTeX source `paper.tex`, LNCS class in `source/`). Contact: jb@dontpanic.biz, @cyberaxe on X.
 
 A concrete, bit-exact semi-free-start (SFS) collision for the unmodified NIST FIPS 180-4 SHA-256 compression
 function reduced to its first 45 rounds: one freely chosen 256-bit chaining value and two distinct 512-bit message
